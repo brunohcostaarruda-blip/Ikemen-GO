@@ -1,35 +1,94 @@
+
 name: IPA com importador
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   ios:
-    runs-on: macos-26
+    name: Compilar IPA para iPhone
+    runs-on: macos-15
+
     steps:
-      - uses: actions/checkout@v7
+      - name: Baixar código do projeto
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+
+      - name: Preparar Go
+        uses: actions/setup-go@v5
         with:
-          go-version: '1.27.x'
-      - name: Ferramentas
-        run: brew install --quiet pkg-config git nasm
-      - name: Ligar o importador
+          go-version: '1.25.x'
+          cache: true
+
+      - name: Instalar ferramentas
         run: |
-          perl -0pi -e 's|(\t+// Set the orientation hints)|\t\timportPacks()\n\n$1|' src/main.go
+          brew install pkg-config nasm
+
+      - name: Ativar importador
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("src/main.go")
+          source = path.read_text()
+
+          if "importPacks()" in source:
+              print("Importador já está chamado.")
+          else:
+              marker = "// Set the orientation hints"
+              if marker not in source:
+                  raise SystemExit("Não encontrei o ponto de integração no main.go.")
+
+              source = source.replace(
+                  marker,
+                  "importPacks()\n\n\t\t" + marker,
+                  1
+              )
+              path.write_text(source)
+              print("Importador ativado.")
+
+          PY
+
           grep -n 'importPacks()' src/main.go
-          [ -f LICENSES.txt ] || cp LICENCE.txt LICENSES.txt
-      - name: Compilar
+
+      - name: Compilar Ikemen GO para iOS
         run: |
           go mod download
           ./build/build.sh iOS
-      - name: Mostrar a pasta no app Arquivos
+
+      - name: Preparar IPA com compartilhamento
+        shell: bash
         run: |
-          mkdir ipa && cd ipa
+          set -euo pipefail
+
+          mkdir -p ipa
+          cd ipa
+
           unzip -q ../bin/ikemen-go.ipa
-          P="$(ls -d Payload/*.app)/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Add :UIFileSharingEnabled bool true' "$P"
-          /usr/libexec/PlistBuddy -c 'Add :LSSupportsOpeningDocumentsInPlace bool true' "$P"
+
+          APP="$(find Payload -maxdepth 1 -name '*.app' -type d | head -n 1)"
+
+          if [ -z "$APP" ]; then
+            echo "Aplicativo iOS não encontrado no IPA."
+            exit 1
+          fi
+
+          /usr/libexec/PlistBuddy -c \
+            'Add :UIFileSharingEnabled bool true' "$APP/Info.plist"
+
+          /usr/libexec/PlistBuddy -c \
+            'Add :LSSupportsOpeningDocumentsInPlace bool true' "$APP/Info.plist"
+
           zip -qry ../Ikemen_GO_importar.ipa Payload
-      - uses: actions/upload-artifact@v4
+
+      - name: Disponibilizar IPA
+        uses: actions/upload-artifact@v4
         with:
           name: Ikemen_GO_importar
-          path: Ikemen_GO_importar.ipa
+          path: ipa/../Ikemen_GO_importar.ipa
+          if-no-files-found: error
