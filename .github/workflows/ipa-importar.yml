@@ -1,0 +1,35 @@
+name: IPA com importador
+on: workflow_dispatch
+jobs:
+  ios:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+      - name: Ferramentas
+        run: brew install --quiet pkg-config git nasm
+      - name: Ligar o importador
+        run: |
+          perl -0pi -e 's|(\t+// Set the orientation hints)|\t\timportPacks()\n\n$1|' src/main.go
+          grep -n 'importPacks()' src/main.go
+          [ -f LICENSES.txt ] || cp LICENCE.txt LICENSES.txt
+      - name: Compilar
+        run: |
+          go mod download
+          ./build/build.sh iOS
+      - name: Mostrar a pasta no app Arquivos
+        run: |
+          mkdir ipa && cd ipa
+          unzip -q ../bin/ikemen-go.ipa
+          P="$(ls -d Payload/*.app)/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :UIFileSharingEnabled bool true' "$P"
+          /usr/libexec/PlistBuddy -c 'Add :LSSupportsOpeningDocumentsInPlace bool true' "$P"
+          zip -qry ../Ikemen_GO_importar.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ikemen_GO_importar
+          path: Ikemen_GO_importar.ipa
